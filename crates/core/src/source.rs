@@ -291,12 +291,10 @@ where
     L: Language,
     P: AsRef<Path> + ?Sized,
 {
-    L::FILE_EXTENSIONS.contains(
-        &path
-            .as_ref()
-            .extension()
-            .map(OsStr::to_string_lossy)
-            .unwrap_or_default()
-            .as_ref(),
-    )
+    let Some(extension) = path.as_ref().extension().and_then(OsStr::to_str) else {
+        return false;
+    };
+    L::FILE_EXTENSIONS
+        .iter()
+        .any(|ext| ext.trim_start_matches('.').eq_ignore_ascii_case(extension))
 }

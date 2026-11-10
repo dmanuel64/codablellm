@@ -50,7 +50,7 @@ mod source {
 
 #[pymodule]
 mod extractor {
-    use std::{num::NonZero, path::PathBuf, sync::LazyLock};
+    use std::{num::NonZero, path::PathBuf};
 
     use codablellm_core::extractor;
     use pyo3::{

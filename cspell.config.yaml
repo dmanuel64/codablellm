@@ -12,6 +12,8 @@ words:
   - mimalloc
   - pyclass
   - pyfunction
+  - pymethods
+  - pymodule
   - serde
   - SEXPR
   - statig

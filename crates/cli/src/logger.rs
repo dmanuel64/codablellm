@@ -46,7 +46,7 @@ impl<S: Subscriber> Layer<S> for CliclackLayer {
 }
 
 pub(crate) fn init(filter: LevelFilter) {
-    let interactive = !*INTERACTIVE;
+    let interactive = *INTERACTIVE;
     tracing_subscriber::registry()
         .with(filter)
         .with(interactive.then_some(CliclackLayer))

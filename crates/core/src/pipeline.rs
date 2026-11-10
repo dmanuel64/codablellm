@@ -43,7 +43,7 @@ impl DatasetGenerator {
     fn extract_source_code(event: &Event) -> Outcome<State> {
         match event {
             Event::ExtractSourceCode { path, options } => {
-                let source_files = extractor::extract_with_options(path, options)
+                let source_files: Vec<_> = extractor::extract_with_options(path, options)
                     .inspect_err(|error| tracing::error!(%error, "Failed to extract repository"))
                     .unwrap_or_default()
                     .into_iter()
@@ -55,6 +55,7 @@ impl DatasetGenerator {
                             .ok()
                     })
                     .collect();
+                tracing::info!("Extracted {} source code functions", source_files.len());
                 Outcome::Transition(State::BuildDataset { source_files })
             }
             _ => Super,
@@ -76,7 +77,7 @@ impl DatasetGenerator {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Options {
     pub extractor: extractor::Options,
 }
@@ -86,6 +87,7 @@ pub fn run(path: PathBuf) {
 }
 
 pub fn run_with_options(path: PathBuf, options: Options) {
+    tracing::debug!(?options, "Running CodableLLM dataset creation pipeline");
     let mut generator = DatasetGenerator::default().state_machine();
     generator.handle(&Event::ExtractSourceCode {
         path,

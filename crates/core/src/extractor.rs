@@ -135,7 +135,7 @@ where
         .loaders
         .iter()
         .flat_map(|loader| loader.extensions)
-        .copied()
+        .map(|extension| extension.trim_start_matches("."))
         .collect();
     let pattern = format!("**/*.{{{}}}", extensions.join(","));
 
