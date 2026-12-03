@@ -286,12 +286,11 @@ pub struct CodeFile {
     pub code: AnyCode,
 }
 
-pub fn is_file<L, P>(path: &P) -> bool
+pub fn is_file<L>(path: &Path) -> bool
 where
     L: Language,
-    P: AsRef<Path> + ?Sized,
 {
-    let Some(extension) = path.as_ref().extension().and_then(OsStr::to_str) else {
+    let Some(extension) = path.extension().and_then(OsStr::to_str) else {
         return false;
     };
     L::FILE_EXTENSIONS

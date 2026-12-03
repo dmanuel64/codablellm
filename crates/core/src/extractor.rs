@@ -1,18 +1,24 @@
 use std::{
     fs, io,
     num::NonZero,
-    path::Path,
-    sync::{Arc, LazyLock, RwLock},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock, RwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use derive_more::Debug;
-use globwalk::GlobWalkerBuilder;
+use globwalk::{DirEntry, GlobError, GlobWalkerBuilder, WalkError};
 use rayon::{ThreadPoolBuilder, prelude::*};
 use thiserror::Error;
 
 #[cfg(feature = "c")]
 use crate::source::C;
-use crate::source::{self, ParseOptions};
+use crate::{
+    run_with_thread_pool,
+    source::{self, ParseOptions},
+};
 
 pub static DEFAULT_LOADERS: LazyLock<RwLock<Vec<Loader>>> = LazyLock::new(|| {
     RwLock::new(vec![
@@ -47,7 +53,7 @@ impl Loader {
             language: L::NAME,
             extensions: L::FILE_EXTENSIONS,
             inner: Arc::new(|path| {
-                source::is_file::<L, _>(path).then(|| {
+                source::is_file::<L>(path).then(|| {
                     Ok(source::CodeFile {
                         path: path.to_path_buf(),
                         code: source::Code::<L>::parse(&fs::read_to_string(path)?)
@@ -75,17 +81,21 @@ pub enum LoaderError {
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("TODO: message")]
-    Io(#[from] io::Error),
-    #[error("TODO: message")]
-    Glob(#[from] globwalk::GlobError),
-    #[error("TODO: message")]
     ThreadPool(#[from] rayon::ThreadPoolBuildError),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Progress {
+    pub num_extracted: usize,
+    pub num_files: usize,
 }
 
 #[derive(Debug)]
 pub struct Options {
     pub loaders: Vec<Loader>,
     pub max_jobs: Option<NonZero<usize>>,
+    #[debug(skip)]
+    pub progress_callback: Option<Box<dyn Fn(&Progress) + Send + Sync>>,
 }
 
 impl Default for Options {
@@ -93,6 +103,7 @@ impl Default for Options {
         Self {
             loaders: DEFAULT_LOADERS.read().unwrap().to_vec(),
             max_jobs: None,
+            progress_callback: None,
         }
     }
 }
@@ -130,47 +141,74 @@ pub fn extract_with_options<P>(
 where
     P: AsRef<Path> + Sync,
 {
-    // Create glob pattern
-    let extensions: Vec<_> = options
+    let files: Vec<_> = options
         .loaders
         .iter()
-        .flat_map(|loader| loader.extensions)
-        .map(|extension| extension.trim_start_matches("."))
+        .filter_map(|loader| {
+            find_files_by_extensions(path.as_ref(), loader.extensions).inspect_err(
+            |error| tracing::warn!(%error, language = %loader.language, "Failed to glob files"),
+        ).ok()
+        })
+        .flatten()
+        .filter_map(|file| {
+            file.inspect_err(|error| {
+                let file = error
+                    .path()
+                    .and_then(|p| p.strip_prefix(path).ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| String::from("<unknown>"));
+                tracing::warn!(%error, %file, "Failed to walk source code file");
+            })
+            .ok()
+        })
         .collect();
-    let pattern = format!("**/*.{{{}}}", extensions.join(","));
 
     let extract_dir = || {
-        // Walk all matched files
-        let walker = GlobWalkerBuilder::from_patterns(path, &[pattern]).build()?;
-        Ok(walker
-            .par_bridge()
-            .filter_map(|entry| {
-                let entry = entry.unwrap();
-                let path = entry.path();
+        Ok(files
+            .par_iter()
+            .filter_map(|path| {
+                let num_files = files.len();
+                let num_extracted = AtomicUsize::new(0);
                 let source_file = extract_file(path, options);
                 if source_file.is_none() {
                     tracing::warn!(
                         file = path.display().to_string(),
                         "Could determine loader for source code file"
                     );
+                } else if let Some(progress_callback) = &options.progress_callback {
+                    let n = num_extracted.fetch_add(1, Ordering::Relaxed) + 1;
+                    progress_callback(&Progress {
+                        num_extracted: n,
+                        num_files,
+                    });
                 }
                 source_file
             })
             .collect())
     };
 
-    if let Some(max_jobs) = options.max_jobs {
-        // Create thread pool with specified number of threads
-        ThreadPoolBuilder::new()
-            .num_threads(max_jobs.get())
-            .build()?
-            .install(extract_dir)
-    } else {
-        // Use global thread pool
-        extract_dir()
-    }
+    run_with_thread_pool(extract_dir, options.max_jobs).map_err(Error::from)?
 }
 
 fn extract_file(path: &Path, options: &Options) -> Option<Result<source::CodeFile, LoaderError>> {
     options.loaders.iter().find_map(|loader| loader.load(path))
+}
+
+pub fn find_files<L: source::Language>(
+    path: &Path,
+) -> Result<Vec<Result<PathBuf, WalkError>>, GlobError> {
+    find_files_by_extensions(path, L::FILE_EXTENSIONS)
+}
+
+fn find_files_by_extensions(
+    path: &Path,
+    extensions: &[&str],
+) -> Result<Vec<Result<PathBuf, WalkError>>, GlobError> {
+    let extensions: Vec<_> = extensions
+        .into_iter()
+        .map(|extension| extension.trim_start_matches("."))
+        .collect();
+    let pattern = format!("**/*.{{{}}}", extensions.join(","));
+    let walker = GlobWalkerBuilder::from_patterns(path, &[pattern]).build()?;
+    Ok(walker.map(|entry| entry.map(DirEntry::into_path)).collect())
 }

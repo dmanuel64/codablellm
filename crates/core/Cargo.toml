@@ -8,6 +8,7 @@ crop = { version = "0.4", features = ["serde"] }
 derive_more = { version = "2", features = ["debug"] }
 directories = "6"
 globwalk = "0.9"
+inventory = "0.3"
 polars = "0.55"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
