@@ -20,6 +20,26 @@ pub use crate::source::subroutine::{
     AssociatedFunction, Function, Method, Scope, StaticMethod, Subroutine,
 };
 
+#[macro_export]
+macro_rules! register_language {
+    ($lang:ty) => {
+        $crate::inventory::submit! {
+            $crate::source::RegisteredLanguage {
+                name: <$lang as $crate::source::Language>::NAME,
+                extensions: <$lang as $crate::source::Language>::FILE_EXTENSIONS,
+                parse: $crate::source::parse_any::<$lang>
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn parse_any<L: Language>(text: Rope) -> Result<AnyCode, String> {
+    Code::<L>::reparse(text, None, &ParseOptions::default())
+        .map(AnyCode::from)
+        .map_err(|e| e.to_string())
+}
+
 pub trait Source: Debug + Any + Send + Sync {
     fn language(&self) -> &str;
     fn text(&self) -> &Rope;
@@ -73,6 +93,15 @@ pub trait Language: Sized + Debug + Clone + Send + Sync + 'static {
     }
 }
 
+#[doc(hidden)]
+pub struct RegisteredLanguage {
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+    pub parse: fn(Rope) -> Result<AnyCode, String>,
+}
+
+inventory::collect!(RegisteredLanguage);
+
 // TODO: ParsedCode name is somewhat confusing with higher-level Code<L>
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ParsedCode<L: Language> {
@@ -97,14 +126,26 @@ pub struct Code<L: Language> {
 
 impl<L: Language> Serialize for Code<L> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.parsed.text.serialize(s)
+        AnyCodeRef {
+            language: L::NAME,
+            text: &self.parsed.text,
+        }
+        .serialize(s)
     }
 }
 
 impl<'de, L: Language> Deserialize<'de> for Code<L> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let text = Rope::deserialize(d)?;
-        Self::reparse(text, None, &ParseOptions::default()).map_err(serde::de::Error::custom)
+        use serde::de::Error;
+
+        let AnyCodeOwned { language, text } = AnyCodeOwned::deserialize(d)?;
+        if language != L::NAME {
+            return Err(D::Error::custom(format!(
+                "expected `{}` code, found `{language}`",
+                L::NAME
+            )));
+        }
+        Self::reparse(text, None, &ParseOptions::default()).map_err(D::Error::custom)
     }
 }
 
@@ -243,6 +284,40 @@ impl<L: Language> From<Code<L>> for AnyCode {
 #[derive(Debug, Clone)]
 pub struct AnyCode(Arc<dyn Source>);
 
+#[derive(Serialize)]
+struct AnyCodeRef<'a> {
+    language: &'a str,
+    text: &'a Rope,
+}
+
+#[derive(Deserialize)]
+struct AnyCodeOwned {
+    language: String,
+    text: Rope,
+}
+
+impl Serialize for AnyCode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AnyCodeRef {
+            language: self.language(),
+            text: self.text(),
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for AnyCode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let AnyCodeOwned { language, text } = AnyCodeOwned::deserialize(d)?;
+        let registered = inventory::iter::<RegisteredLanguage>()
+            .find(|l| l.name == language)
+            .ok_or_else(|| D::Error::custom(format!("unregistered language `{language}`")))?;
+        (registered.parse)(text).map_err(D::Error::custom)
+    }
+}
+
 impl Source for AnyCode {
     fn language(&self) -> &str {
         self.0.language()
@@ -280,7 +355,7 @@ impl Display for AnyCode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeFile {
     pub path: PathBuf,
     pub code: AnyCode,

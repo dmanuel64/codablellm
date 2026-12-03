@@ -10,7 +10,7 @@ use std::{
 
 use derive_more::Debug;
 use globwalk::{DirEntry, GlobError, GlobWalkerBuilder, WalkError};
-use rayon::{ThreadPoolBuilder, prelude::*};
+use rayon::prelude::*;
 use thiserror::Error;
 
 #[cfg(feature = "c")]

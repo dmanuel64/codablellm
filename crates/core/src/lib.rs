@@ -2,6 +2,8 @@
 
 use std::num::NonZero;
 
+#[doc(hidden)]
+pub use inventory; // so the register_language macro works in downstream crates
 use rayon::{ThreadPoolBuildError, ThreadPoolBuilder};
 
 pub use crate::extractor::{Error as ExtractorError, Options as ExtractorOptions};

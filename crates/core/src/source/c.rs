@@ -10,13 +10,15 @@ use treesitter_types_c::{
 };
 
 use crate::{
-    dataset,
+    dataset, register_language,
     source::{Callable, Language, ParseOptions, ParsedCode, Subroutine, subroutine::Function},
 };
 
 const SUBROUTINE_SEXPR: &str = include_str!("../../assets/queries/c.scm");
 #[derive(Debug, Clone)]
 pub struct C;
+
+register_language!(C);
 
 #[derive(Debug, Clone)]
 pub struct Extra {
